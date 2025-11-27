@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>英文格線聽寫機</title>
+    <style>
+        :root {
+            --bg-color: #FFF9C4; /* Light Yellow */
+            --primary-color: #4FC3F7; /* Sky Blue */
+            --accent-color: #FFB74D; /* Orange */
+            --text-color: #333;
+            --line-color: #d1d1d1;
+            --line-base-color: #ff6b6b;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Comic Sans MS', 'Chalkboard SE', sans-serif;
+            background-color: var(--bg-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            overflow-x: hidden;
+            touch-action: none; /* Prevent scrolling while drawing */
+        }
+
+        header {
+            width: 100%;
+            padding: 15px;
+            background-color: var(--primary-color);
+            color: white;
+            text-align: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            position: relative;
+            z-index: 10;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.5rem;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.2);
+        }
+
+        .controls {
+            width: 90%;
+            max-width: 600px;
+            margin: 15px auto;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            background: white;
+            padding: 10px;
+            border-radius: 15px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        select, button {
+            padding: 10px 15px;
+            font-size: 1rem;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: transform 0.1s;
+        }
+
+        select {
+            background-color: #f0f0f0;
+            border: 2px solid #ddd;
+            flex-grow: 1;
+            min-width: 120px;
+        }
+
+        button {
+            color: white;
+            font-weight: bold;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        #btn-start { background-color: #66BB6A; }
+        #btn-check { background-color: var(--accent-color); }
+        #btn-clear { background-color: #EF5350; }
+        #btn-next { background-color: var(--primary-color); }
+        #btn-hint { background-color: #FFCA28; } /* Amber */
+
+        #btn-bbox { background-color: #B0BEC5; } /* Light Grey */
+
+        .canvas-container {
+            position: relative;
+            margin: 10px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+            background-color: white;
+            border-radius: 10px;
+            overflow: hidden;
+            cursor: crosshair;
+        }
+
+        /* Notebook lines */
+        .grid-bg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        /* Hint Layer */
+        .hint-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 0; /* Same as grid, but we draw on top of grid lines implicitly by order or just use z-index 0.5 if needed, but 0 is fine if after grid */
+            opacity: 0.3; /* Semi-transparent */
+        }
+
+        canvas {
+            display: block;
+            z-index: 1;
+            touch-action: none;
+        }
+
+        .status-bar {
+            font-size: 1.2rem;
+            margin: 10px;
+            color: var(--text-color);
+            font-weight: bold;
+            min-height: 1.5em;
+        }
+
+        .message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            text-align: center;
+            font-size: 2rem;
+            z-index: 100;
+            display: none;
+            border: 5px solid var(--primary-color);
+        }
+
+        .confetti {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 99;
+            display: none;
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 600px) {
+            h1 { font-size: 1.2rem; }
+            .controls { width: 95%; padding: 5px; }
+            button, select { font-size: 0.9rem; padding: 8px 12px; }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>🔤 英文格線聽寫機</h1>
+</header>
+
+<div class="controls">
+    <select id="case-select">
+        <option value="upper" selected>大寫 (ABC)</option>
+        <option value="lower">小寫 (abc)</option>
+    </select>
+    <select id="voice-select">
+        <option value="">載入語音中...</option>
+    </select>
+    <button id="btn-start">▶ 開始聽寫</button>
+    <button id="btn-listen">🔊 重聽</button>
+    <button id="btn-hint" style="display:none;">💡 提示</button>
+    <button id="btn-bbox">⬜ 框線</button>
+</div>
+
+<div class="status-bar" id="status-text">準備好了嗎？按「開始聽寫」！</div>
+
+<div class="canvas-container" id="canvas-wrapper">
+    <div class="grid-bg" id="grid-bg"></div>
+    <canvas id="hint-canvas" class="hint-canvas"></canvas>
+    <canvas id="drawing-canvas"></canvas>
+</div>
+
+<div class="controls">
+    <button id="btn-clear">🗑️ 清除</button>
+    <button id="btn-check">✅ 檢查</button>
+    <button id="btn-next" style="display:none;">⏭️ 下一題</button>
+</div>
+
+<div id="message-box" class="message"></div>
+<canvas id="confetti-canvas" class="confetti"></canvas>
+
+<!-- Hidden canvas for validation -->
+<canvas id="validation-canvas" style="display:none;"></canvas>
+
+<script>
+    /**
+     * Application State
+     */
+    const state = {
+        currentWord: '',
+        currentLetter: '',
+        isDrawing: false,
+        voices: [],
+        selectedVoice: null,
+        score: 0,
+        canvasSize: { width: 0, height: 0 },
+        caseMode: 'upper',
+        showBoundingBox: false,
+        showHintLetter: false
+    };
+
+    /**
+     * Configuration
+     */
+    const config = {
+        lineWidth: 12,
+        strokeColor: '#333',
+        lineHeightRatio: 0.25, // Ratio of line height to canvas height
+        similarityThreshold: 0.15, // Lower is stricter? No, intersection over union logic.
+        // Simple pixel match: percent of target pixels covered by user
+        passThreshold: 0.35 // 35% pixel overlap match is "Good enough" for kids drawing loosely
+    };
+
+    /**
+     * Word Bank (Simple words for < 7yo)
+     */
+    const wordBank = [
+        'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 
+        'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 
+        'U', 'V', 'W', 'X', 'Y', 'Z'
+    ];
+    // Can be expanded to words later, but "Grid line" usually fits one big letter for practice.
+    // Let's stick to Letters for the "Grid-line dictation" core experience.
+
+    /**
+     * DOM Elements
+     */
+    const canvas = document.getElementById('drawing-canvas');
+    const ctx = canvas.getContext('2d');
+    const vCanvas = document.getElementById('validation-canvas');
+    const vCtx = vCanvas.getContext('2d');
+    const hCanvas = document.getElementById('hint-canvas');
+    const hCtx = hCanvas.getContext('2d');
+    const gridBg = document.getElementById('grid-bg');
+    const voiceSelect = document.getElementById('voice-select');
+    const statusText = document.getElementById('status-text');
+    const messageBox = document.getElementById('message-box');
+    const confettiCanvas = document.getElementById('confetti-canvas');
+
+    /**
+     * Initialization
+     */
+    window.addEventListener('load', () => {
+        resizeCanvas();
+        initVoices();
+        drawGrid();
+    });
+
+    window.addEventListener('resize', () => {
+        resizeCanvas();
+        drawGrid();
+    });
+
+    function resizeCanvas() {
+        const container = document.getElementById('canvas-wrapper');
+        // Make it a square or slightly rectangular based on screen
+        const size = Math.min(window.innerWidth - 40, 500);
+        canvas.width = size;
+        canvas.height = size * 0.8; // slightly landscape
+        
+        vCanvas.width = size;
+        vCanvas.height = size * 0.8;
+        
+        hCanvas.width = size;
+        hCanvas.height = size * 0.8;
+
+        state.canvasSize = { width: canvas.width, height: canvas.height };
+        
+        // Reset context styles after resize
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = config.lineWidth;
+        ctx.strokeStyle = config.strokeColor;
+    }
+
+    function drawGrid() {
+        // Draw the 4-line notebook paper style on the grid-bg div using SVG
+        // Adjusted to be more centered and resemble the reference image
+        const h = state.canvasSize.height;
+        const top = h * 0.3;    // 30% from top
+        const bottom = h * 0.7; // 70% from top
+        const middle = (top + bottom) / 2;
+        const base = bottom; 
+        const descender = h * 0.9; // 20% below base, matching the 20% gaps (0.3->0.5->0.7->0.9)
+
+        // We will append SVG lines to the grid-bg
+        gridBg.innerHTML = `
+            <svg width="100%" height="100%">
+                <!-- Top Line (Sky Blue) -->
+                <line x1="0" y1="${top}" x2="100%" y2="${top}" stroke="#4FC3F7" stroke-width="2" />
+                <!-- Middle Line (Dashed, Grey) -->
+                <line x1="0" y1="${middle}" x2="100%" y2="${middle}" stroke="#aaa" stroke-width="2" stroke-dasharray="10,10" />
+                <!-- Base Line (Red) -->
+                <line x1="0" y1="${base}" x2="100%" y2="${base}" stroke="#ff6b6b" stroke-width="2" />
+                <!-- Descender Line (Pink/Light Red) - For q, p, g, j, y -->
+                <line x1="0" y1="${descender}" x2="100%" y2="${descender}" stroke="#EF9A9A" stroke-width="2" />
+            </svg>
+        `;
+    }
+
+    /**
+     * Voice / TTS
+     */
+    function initVoices() {
+        const populateVoices = () => {
+            state.voices = window.speechSynthesis.getVoices();
+            voiceSelect.innerHTML = '';
+            
+            // Filter for English voices roughly
+            const englishVoices = state.voices.filter(v => v.lang.includes('en'));
+            const otherVoices = state.voices.filter(v => !v.lang.includes('en'));
+            
+            const allVoices = [...englishVoices, ...otherVoices];
+
+            if (allVoices.length === 0) {
+                const op = document.createElement('option');
+                op.text = "無可用語音 (請檢查裝置設定)";
+                voiceSelect.add(op);
+                return;
+            }
+
+            let defaultSelected = false;
+
+            allVoices.forEach((voice, index) => {
+                const option = document.createElement('option');
+                option.textContent = `${voice.name} (${voice.lang})`;
+                option.value = index;
+                
+                // Auto-select Google US or generic English
+                if (!defaultSelected && (voice.name.includes('Google US') || voice.lang === 'en-US')) {
+                    option.selected = true;
+                    state.selectedVoice = voice;
+                    defaultSelected = true;
+                }
+                
+                voiceSelect.appendChild(option);
+            });
+
+            if (!state.selectedVoice && allVoices.length > 0) {
+                state.selectedVoice = allVoices[0];
+            }
+        };
+
+        populateVoices();
+        if (window.speechSynthesis.onvoiceschanged !== undefined) {
+            window.speechSynthesis.onvoiceschanged = populateVoices;
+        }
+
+        voiceSelect.addEventListener('change', (e) => {
+             // Find the voice by name/lang since index might shift if voices reload
+             // simplified: use index from the sorted list we built
+             // Actually, let's just store the voice object
+             const selectedOption = voiceSelect.options[voiceSelect.selectedIndex];
+             // We need to find the voice object again
+             const voiceName = selectedOption.textContent;
+             state.selectedVoice = state.voices.find(v => `${v.name} (${v.lang})` === voiceName);
+        });
+    }
+
+    function speak(text) {
+        if (!state.selectedVoice) {
+            alert("請先選擇一個語音！");
+            return;
+        }
+        window.speechSynthesis.cancel(); // Stop previous
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.voice = state.selectedVoice;
+        utterance.rate = 0.8; // Slower for kids
+        utterance.pitch = 1.1; // Slightly higher pitch is friendlier
+        window.speechSynthesis.speak(utterance);
+    }
+
+    /**
+     * Game Logic
+     */
+    document.getElementById('btn-start').addEventListener('click', startGame);
+    document.getElementById('btn-listen').addEventListener('click', () => speakLetter(state.currentLetter));
+    document.getElementById('btn-hint').addEventListener('click', () => {
+        state.showHintLetter = !state.showHintLetter;
+        renderHintLayer();
+    });
+
+    // Bounding Box button now toggles state.showBoundingBox
+    document.getElementById('btn-bbox').addEventListener('click', () => {
+        state.showBoundingBox = !state.showBoundingBox;
+        renderHintLayer();
+    });
+
+    document.getElementById('case-select').addEventListener('change', (e) => {
+        state.caseMode = e.target.value;
+        const message = state.caseMode === 'upper' ? '已切換至大寫字母模式' : '已切換至小寫字母模式';
+        statusText.textContent = message;
+        speak(message);
+    });
+    document.getElementById('btn-clear').addEventListener('click', clearCanvas);
+    document.getElementById('btn-check').addEventListener('click', checkAnswer);
+    document.getElementById('btn-next').addEventListener('click', nextLevel);
+
+    function startGame() {
+        document.getElementById('btn-start').style.display = 'none';
+        document.getElementById('btn-next').style.display = 'none';
+        state.score = 0;
+        // Update case mode from select just in case (though listener handles changes)
+        state.caseMode = document.getElementById('case-select').value;
+        nextLevel();
+    }
+
+    function nextLevel() {
+        clearCanvas();
+        document.getElementById('btn-next').style.display = 'none';
+        document.getElementById('btn-check').style.display = 'inline-block';
+        document.getElementById('btn-clear').style.display = 'inline-block';
+        document.getElementById('btn-hint').style.display = 'inline-block';
+        document.getElementById('btn-bbox').style.display = 'inline-block'; // Show bbox button
+        statusText.textContent = "仔細聽...";
+        
+        // Pick random letter
+        const idx = Math.floor(Math.random() * wordBank.length);
+        let letter = wordBank[idx];
+        
+        if (state.caseMode === 'lower') {
+            letter = letter.toLowerCase();
+        }
+
+        state.currentLetter = letter;
+        
+        setTimeout(() => {
+            speakLetter(state.currentLetter);
+            statusText.textContent = "請寫出聽到的字母";
+            renderHintLayer(); // Render hint layer after new letter is chosen
+        }, 500);
+    }
+
+    function speakLetter(letter) {
+        // Say "The letter is A" to be clear, or just "A"
+        // "Big A" might be better for kids to differentiate case?
+        // Let's just say the letter.
+        speak(letter); 
+    }
+
+    function clearCanvas() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        hCtx.clearRect(0, 0, hCanvas.width, hCanvas.height);
+    }
+
+    /**
+     * Renders the hint letter and/or bounding box on the hint canvas
+     */
+    function renderHintLayer() {
+        hCtx.clearRect(0, 0, hCanvas.width, hCanvas.height); // Clear previous content
+
+        if (!state.currentLetter) return; // Nothing to draw if no letter selected
+
+        const target = state.currentLetter;
+        
+        // Adjust font size based on case mode to fit grid lines better
+        // Uppercase needs to fill Top(0.3) to Base(0.7) -> Height 0.4
+        // Lowercase needs to respect Middle(0.5) to Base(0.7) -> Height 0.2 (x-height)
+        // Standard fonts have x-height > 0.5 * CapHeight, so we scale down lowercase.
+        const h = canvas.height;
+        const fontSize = state.caseMode === 'upper' ? Math.floor(h * 0.55) : Math.floor(h * 0.42);
+        
+        const baseX = hCanvas.width / 2;
+        const gridBaseY = hCanvas.height * 0.7; // Red line
+        const gridTopY = hCanvas.height * 0.3; // Blue line
+        
+        // --- Draw Bounding Box (if enabled) ---
+        if (state.showBoundingBox) {
+            hCtx.font = `${fontSize}px "Comic Sans MS", "Chalkboard SE", sans-serif`; 
+            const textMetrics = hCtx.measureText(target);
+            
+            const padding = 5; // Small padding around the exact bounds
+
+            // Calculate exact bounding box dimensions relative to the text's origin (baseX, gridBaseY)
+            // For centered text, width is more reliable for horizontal centering than bounding box metrics across browsers
+            const textWidth = textMetrics.width;
+            const bboxHeight = textMetrics.actualBoundingBoxAscent + textMetrics.actualBoundingBoxDescent;
+
+            // Calculate the top-left corner of the tight bounding box
+            // Center the box horizontally based on measured width
+            const x_tight = baseX - (textWidth / 2);
+            const y_tight = gridBaseY - textMetrics.actualBoundingBoxAscent;
+
+            // Apply padding to the tight bounding box
+            const rectX = x_tight - padding;
+            const rectY = y_tight - padding;
+            const rectWidth = textWidth + (2 * padding);
+            const rectHeight = bboxHeight + (2 * padding);
+
+            hCtx.strokeStyle = 'rgba(100, 100, 100, 0.5)'; // Semi-transparent grey dashed
+            hCtx.lineWidth = 2;
+            hCtx.setLineDash([5, 5]); // Dashed line
+            hCtx.strokeRect(rectX, rectY, rectWidth, rectHeight);
+            hCtx.setLineDash([]); // Reset line dash
+        }
+
+        // --- Draw Hint Letter (if enabled) ---
+        if (state.showHintLetter) {
+            hCtx.font = `${fontSize}px "Comic Sans MS", "Chalkboard SE", sans-serif`;
+            hCtx.fillStyle = 'rgba(170, 170, 170, 0.5)'; // Semi-transparent gray
+            hCtx.textBaseline = 'alphabetic'; 
+            hCtx.textAlign = 'center';
+            hCtx.fillText(target, baseX, gridBaseY);
+        }
+    }
+
+
+    
+
+
+    /**
+     * Drawing Logic
+     */
+    function getPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+            x: clientX - rect.left,
+            y: clientY - rect.top
+        };
+    }
+
+    function startDraw(e) {
+        e.preventDefault();
+        state.isDrawing = true;
+        const pos = getPos(e);
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y);
+    }
+
+    function draw(e) {
+        if (!state.isDrawing) return;
+        e.preventDefault();
+        const pos = getPos(e);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+    }
+
+    function stopDraw(e) {
+        state.isDrawing = false;
+    }
+
+    canvas.addEventListener('mousedown', startDraw);
+    canvas.addEventListener('mousemove', draw);
+    canvas.addEventListener('mouseup', stopDraw);
+    canvas.addEventListener('mouseout', stopDraw);
+
+    canvas.addEventListener('touchstart', startDraw, { passive: false });
+    canvas.addEventListener('touchmove', draw, { passive: false });
+    canvas.addEventListener('touchend', stopDraw);
+
+    /**
+     * Recognition / Validation Logic
+     */
+    function checkAnswer() {
+        const target = state.currentLetter;
+        
+        // 1. Render Target to hidden canvas
+        // Use same dynamic font size logic as renderHintLayer
+        const h = canvas.height;
+        const fontSize = state.caseMode === 'upper' ? Math.floor(h * 0.55) : Math.floor(h * 0.42);
+        
+        vCtx.clearRect(0, 0, vCanvas.width, vCanvas.height);
+        vCtx.font = `${fontSize}px "Comic Sans MS", "Chalkboard SE", sans-serif`;
+        vCtx.fillStyle = 'black';
+        vCtx.textBaseline = 'alphabetic'; // Draw from bottom line
+        vCtx.textAlign = 'center';
+        
+        // Draw position: Center X, Base Line Y
+        const baseX = vCanvas.width / 2;
+        // Match the grid base (0.7 of height)
+        const baseY = vCanvas.height * 0.7; 
+        
+        vCtx.fillText(target, baseX, baseY);
+
+        // 2. Compare Pixels
+        // We define a "Hit" as: User drew on a pixel that the Target also has.
+        // We verify: "Did the user cover enough of the target?" AND "Did the user not scribble too much outside?"
+        
+        // Performance: Get ImageData is expensive, but fine for this size on modern devices
+        const uData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const tData = vCtx.getImageData(0, 0, canvas.width, canvas.height).data;
+        
+        let targetPixels = 0;
+        let overlappingPixels = 0;
+        let noisePixels = 0; // User drew but no target there
+
+        // Sample every 4th pixel to save CPU
+        for (let i = 0; i < uData.length; i += 4 * 4) {
+            // Alpha channel is i+3. If > 0, it's drawn.
+            const uAlpha = uData[i+3];
+            const tAlpha = tData[i+3];
+            
+            const isUserDrawn = uAlpha > 50;
+            const isTargetDrawn = tAlpha > 50;
+            
+            if (isTargetDrawn) {
+                targetPixels++;
+                if (isUserDrawn) {
+                    overlappingPixels++;
+                }
+            } else if (isUserDrawn) {
+                noisePixels++;
+            }
+        }
+
+        // Calculate Scores
+        // Accuracy: How much of the target did we cover?
+        const coverage = targetPixels > 0 ? (overlappingPixels / targetPixels) : 0;
+        
+        // Precision: How much of our ink was useful? (Prevents filling the whole screen)
+        // Note: Kids write messy, so we shouldn't punish noise too hard.
+        // But if noise is > 5x the target size, they probably just scribbled.
+        const isScribble = noisePixels > (targetPixels * 5);
+
+        console.log(`Target: ${target}, Coverage: ${coverage.toFixed(2)}, Noise: ${noisePixels}, TargetPix: ${targetPixels}`);
+
+        if (coverage > config.passThreshold && !isScribble) {
+            showFeedback(true);
+        } else {
+            showFeedback(false);
+        }
+    }
+
+    function showFeedback(isCorrect) {
+        const msg = document.getElementById('message-box');
+        msg.style.display = 'block';
+        
+        if (isCorrect) {
+            msg.innerHTML = `<div style="color:green; font-size:3rem;">🎉</div>Good Job!`;
+            msg.style.borderColor = '#66BB6A';
+            speak("Good Job!");
+            fireConfetti();
+            
+            document.getElementById('btn-check').style.display = 'none';
+            document.getElementById('btn-clear').style.display = 'none';
+            document.getElementById('btn-hint').style.display = 'none';
+            document.getElementById('btn-bbox').style.display = 'none'; // Hide bbox button
+            document.getElementById('btn-next').style.display = 'inline-block';
+        } else {
+            msg.innerHTML = `<div style="color:red; font-size:3rem;">🤔</div>Try Again!`;
+            msg.style.borderColor = '#EF5350';
+            speak("Try again");
+        }
+
+        setTimeout(() => {
+            if (!isCorrect) msg.style.display = 'none';
+            else {
+                 // Keep Success message until Next is clicked or fade out?
+                 // Let's fade out for UX
+                 setTimeout(() => { msg.style.display = 'none'; }, 2000);
+            }
+        }, 1500);
+    }
+
+    /**
+     * Confetti Effect (Simple JS implementation)
+     */
+    function fireConfetti() {
+        confettiCanvas.style.display = 'block';
+        const cCtx = confettiCanvas.getContext('2d');
+        confettiCanvas.width = window.innerWidth;
+        confettiCanvas.height = window.innerHeight;
+        
+        const particles = [];
+        const colors = ['#f44336', '#2196F3', '#FFEB3B', '#4CAF50', '#FF9800'];
+        
+        for(let i=0; i<100; i++) {
+            particles.push({
+                x: window.innerWidth / 2,
+                y: window.innerHeight / 2,
+                vx: (Math.random() - 0.5) * 10,
+                vy: (Math.random() - 0.5) * 10 - 5,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                size: Math.random() * 10 + 5
+            });
+        }
+
+        let frame = 0;
+        function animate() {
+            cCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+            let active = false;
+            
+            particles.forEach(p => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.2; // gravity
+                p.size *= 0.96; // shrink
+                
+                if (p.size > 0.5) {
+                    cCtx.fillStyle = p.color;
+                    cCtx.fillRect(p.x, p.y, p.size, p.size);
+                    active = true;
+                }
+            });
+            
+            if (active && frame < 100) {
+                frame++;
+                requestAnimationFrame(animate);
+            } else {
+                confettiCanvas.style.display = 'none';
+            }
+        }
+        animate();
+    }
+
+</script>
+</body>
+</html>
